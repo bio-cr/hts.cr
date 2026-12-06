@@ -105,7 +105,7 @@ class BamBaseModGenerateTest
   end
 
   private def verify_modification_qualities(base_mod : HTS::Bam::BaseMod)
-    qualities = base_mod.to_a.flat_map { |position| position.modifications.map(&.qual) }.sort!
+    qualities = base_mod.to_a.flat_map(&.modifications.map(&.qual)).sort!
     (qualities).should eq([150, 180, 200])
   end
 
