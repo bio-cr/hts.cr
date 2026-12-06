@@ -99,7 +99,10 @@ module HTS
       end
 
       def pos=(pos)
+        previous_pos = @bcf1.value.pos
         @bcf1.value.pos = pos
+        refresh_end_span!(previous_pos) unless pos == previous_pos
+        pos
       end
 
       def endpos
@@ -254,6 +257,21 @@ module HTS
         raise RecordError.new("bcf_dup failed") if bcf1.null?
 
         self.class.new(@header, bcf1)
+      end
+
+      private def refresh_end_span!(previous_pos : Int64) : Nil
+        return if @bcf1.value.n_info_allele.bits(0..15).zero?
+
+        end_info = LibHTS.bcf_get_info(@header, @bcf1, "END")
+        count = allele_count
+        return if end_info.null? || end_info.value.vptr.null? || count.zero?
+
+        # Reapplying the alleles makes HTSlib recalculate rlen from the new POS and existing END.
+        rc = LibHTS.bcf_update_alleles(@header, @bcf1, @bcf1.value.d.allele, count)
+        if rc < 0
+          @bcf1.value.pos = previous_pos
+          raise RecordUpdateError.new("Failed to update BCF record span (rc=#{rc})")
+        end
       end
 
       private def unpack!(which : Int32) : Nil

@@ -574,7 +574,7 @@ class BcfTest
     end
   end
 
-  def test_write_build_index_uses_default_index_name_on_close
+  def test_write_build_index_for_header_only_bcf
     file = File.tempfile("bcf_auto_index", ".bcf")
     path = file.path || raise "tempfile path is nil"
     file.close
@@ -592,6 +592,126 @@ class BcfTest
     end
     stderr.should contain("Create index")
     File.exists?(index_path).should be_true
+  ensure
+    File.delete(path) if path && File.exists?(path)
+    File.delete(index_path) if index_path && File.exists?(index_path)
+  end
+
+  private def index_test_header
+    header = HTS::Bcf::Header.new
+    header.version = "VCFv4.3"
+    header.append("##contig=<ID=chr1,length=100000>")
+    header.sync
+    header
+  end
+
+  private def record_for_index(header : HTS::Bcf::Header, pos : Int64, rid = 0)
+    record = HTS::Bcf::Record.new(header)
+    record.rid = rid
+    record.pos = pos
+    HTS::LibHTS.bcf_update_alleles_str(header, record, "A,C").should eq(0)
+    record
+  end
+
+  def test_write_build_index_with_custom_name
+    file = File.tempfile("bcf_auto_index_custom", ".bcf")
+    path = file.path
+    index_path = "#{path}.custom.csi"
+    file.close
+    header = index_test_header
+
+    capture_stderr do
+      HTS::Bcf.open(path, "wb", index: index_path, threads: 2, build_index: true) do |bcf|
+        bcf.write_header(header)
+        bcf.write(record_for_index(header, 100_i64))
+        bcf.write(record_for_index(header, 300_i64))
+      end
+    end
+
+    File.exists?("#{path}.csi").should be_false
+    HTS::Bcf.open(path, index: index_path) do |bcf|
+      positions = [] of Int64
+      bcf.query("chr1:250-350") { |record| positions << record.pos }
+      positions.should eq([300_i64])
+    end
+  ensure
+    File.delete(path) if path && File.exists?(path)
+    File.delete(index_path) if index_path && File.exists?(index_path)
+  end
+
+  def test_unsorted_write_does_not_save_index
+    file = File.tempfile("bcf_auto_index_unsorted", ".bcf")
+    path = file.path
+    index_path = "#{path}.csi"
+    file.close
+    header = index_test_header
+
+    with_htslib_log_level(HTS::LibHTS::HtsLogLevel::HtsLogOff) do
+      [0, 2].each do |threads|
+        HTS::Bcf.open(path, "wb", threads: threads, build_index: true) do |bcf|
+          bcf.write_header(header)
+          bcf.write(record_for_index(header, 300_i64))
+          if threads == 0
+            expect_raises(HTS::Bcf::WriteError) { bcf.write(record_for_index(header, 100_i64)) }
+          else
+            bcf.write(record_for_index(header, 100_i64))
+            expect_raises(HTS::Bcf::IndexError) { bcf.close }
+            bcf.closed?.should be_true
+          end
+        end
+        File.exists?(index_path).should be_false
+      end
+    end
+  ensure
+    File.delete(path) if path && File.exists?(path)
+    File.delete(index_path) if index_path && File.exists?(index_path)
+  end
+
+  def test_write_build_index_for_bgzip_vcf
+    file = File.tempfile("vcf_auto_index", ".vcf.gz")
+    path = file.path
+    index_path = "#{path}.csi"
+    file.close
+    header = index_test_header
+    header.append("##INFO=<ID=END,Number=1,Type=Integer,Description=\"End position\">")
+    header.sync
+
+    capture_stderr do
+      HTS::Bcf.open(path, "wz", threads: 2, build_index: true) do |bcf|
+        bcf.write_header(header)
+        record = record_for_index(header, 49_999_i64)
+        record.info.update_int("END", 50_000)
+        record.pos = 100_i64
+        bcf.write(record)
+      end
+    end
+
+    HTS::Bcf.open(path) do |bcf|
+      positions = [] of Int64
+      bcf.query("chr1:40000-45000") { |record| positions << record.pos }
+      positions.should eq([100_i64])
+    end
+  ensure
+    File.delete(path) if path && File.exists?(path)
+    File.delete(index_path) if index_path && File.exists?(index_path)
+  end
+
+  def test_bgzip_vcf_index_rejects_revisited_contig
+    file = File.tempfile("vcf_auto_index_unsorted", ".vcf.gz")
+    path = file.path
+    index_path = "#{path}.csi"
+    file.close
+    header = index_test_header
+    header.append("##contig=<ID=chr2,length=100000>")
+    header.sync
+
+    HTS::Bcf.open(path, "wz", build_index: true) do |vcf|
+      vcf.write_header(header)
+      vcf.write(record_for_index(header, 100_i64, rid: 1))
+      vcf.write(record_for_index(header, 100_i64, rid: 0))
+      expect_raises(HTS::Bcf::WriteError) { vcf.write(record_for_index(header, 300_i64, rid: 1)) }
+    end
+    File.exists?(index_path).should be_false
   ensure
     File.delete(path) if path && File.exists?(path)
     File.delete(index_path) if index_path && File.exists?(index_path)

@@ -49,6 +49,27 @@ class BcfRecordTest
     (var.pos).should eq(2125)
   end
 
+  def test_pos_set_refreshes_span_without_changing_info_end
+    header = HTS::Bcf::Header.new
+    header.version = "VCFv4.3"
+    header.append("##contig=<ID=chr1,length=100000>")
+    header.append("##INFO=<ID=END,Number=1,Type=Integer,Description=\"End position\">")
+    header.sync
+
+    record = HTS::Bcf::Record.new(header)
+    record.rid = 0
+    record.pos = 49_999_i64
+    HTS::LibHTS.bcf_update_alleles_str(header, record, "A,C").should eq(0)
+    record.info.update_int("END", 50_000)
+
+    record.pos = 100_i64
+    record.endpos.should eq(50_000_i64)
+    record.pos = 60_000_i64
+    record.endpos.should eq(60_001_i64)
+    record.info.get_int("END").should eq([50_000])
+    record.alleles.should eq(["A", "C"])
+  end
+
   def test_endpos
     (var1.endpos).should eq(2126)
   end

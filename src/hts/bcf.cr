@@ -28,9 +28,11 @@ module HTS
     @iterator_source_header : Bcf::Header?
     @iterator_subset_imap : Slice(Int32)?
     @max_unpack : Int32
-    # Auto index after close when opened for writing with build_index: true
     @auto_index_on_close : Bool = false
-    @index_name_on_close : String = ""
+    @write_index_active : Bool = false
+    @write_index_name : String = ""
+    @write_index_vcf_contigs : Set(Int32)?
+    @write_index_vcf_last_tid : Int32?
     # Track whether a header has been written/initialized in this handle
     @header_written : Bool = false
 
@@ -87,10 +89,9 @@ module HTS
         set_threads(threads) if threads > 0
 
         if @mode[0] == 'w'
-          # Defer index building until after close
           if build_index
             @auto_index_on_close = true
-            @index_name_on_close = index
+            @write_index_name = index
           end
           return
         end
@@ -197,10 +198,19 @@ module HTS
       LibHTS.tbx_destroy(@tbx) unless @tbx.null?
       @idx = @idx.class.null
       @tbx = @tbx.class.null
+      indexed_on_write = @write_index_active
+      if indexed_on_write
+        @write_index_active = false
+        if LibHTS.bcf_idx_save(@hts_file) < 0
+          close_hts_file rescue nil
+          raise IndexError.new("Failed to save index #{@write_index_name} for #{@file_name}")
+        end
+      end
       super
-      # Auto-build index after file is closed when requested in write mode
-      if @auto_index_on_close
-        self.class.build_index(@file_name, @index_name_on_close, 14, @nthreads, true)
+      if indexed_on_write
+        STDERR.puts "Create index for #{@file_name} to #{@write_index_name}"
+      elsif @auto_index_on_close
+        self.class.build_index(@file_name, @write_index_name, 14, @nthreads, true)
         @auto_index_on_close = false
       end
     end
@@ -224,7 +234,22 @@ module HTS
 
       cloned_header = header.clone # Necessary. If not, it will cause segfault.
       r = LibHTS.bcf_hdr_write(@hts_file, cloned_header)
-      raise WriteError.new("Failed to write BCF/VCF header") if r < 0
+      if r < 0
+        @auto_index_on_close = @write_index_active = false
+        raise WriteError.new("Failed to write BCF/VCF header")
+      end
+
+      if @auto_index_on_close
+        format = LibHTS.hts_get_format(@hts_file).value
+        if format.compression.bgzf? && (format.format.bcf? || format.format.vcf?)
+          @auto_index_on_close = false
+          @write_index_name = "#{@file_name}.csi" if @write_index_name.empty?
+          r = LibHTS.bcf_idx_init(@hts_file, cloned_header, 14, @write_index_name)
+          raise IndexError.new("Failed to initialize index #{@write_index_name} for #{@file_name}") if r < 0
+          @write_index_vcf_contigs = Set(Int32).new if format.format.vcf?
+          @write_index_active = true
+        end
+      end
 
       @header = cloned_header
       @header_written = true
@@ -240,8 +265,22 @@ module HTS
       unless @header_written
         raise WriteError.new("Header not written. Call write_header(header) first.")
       end
+      if @write_index_active && (contigs = @write_index_vcf_contigs)
+        tid = var.to_unsafe.value.rid
+        if tid != @write_index_vcf_last_tid
+          # HTSlib assigns a new Tabix reference ID on each contig change.
+          unless contigs.add?(tid)
+            @write_index_active = false
+            raise WriteError.new("VCF records for each contig must form a single block in #{@file_name}")
+          end
+          @write_index_vcf_last_tid = tid
+        end
+      end
       r = LibHTS.bcf_write(@hts_file, header, var)
-      raise WriteError.new("Failed to write record") if r < 0
+      if r < 0
+        @write_index_active = false
+        raise WriteError.new("Failed to write record")
+      end
     end
 
     def <<(var)

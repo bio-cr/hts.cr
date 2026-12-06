@@ -20,9 +20,9 @@ module HTS
     @header : Bam::Header?
     # Kept separately so opening a sequential reader does not load the index.
     @index_name : String
-    # Auto index after close when opened for writing with build_index: true
     @auto_index_on_close : Bool = false
-    @index_name_on_close : String = ""
+    @write_index_active : Bool = false
+    @write_index_name : String = ""
     # Track whether a header has been written/initialized in this handle
     @header_written : Bool = false
 
@@ -80,10 +80,9 @@ module HTS
         set_threads(threads) if threads > 0
 
         if @mode[0] == 'w'
-          # Defer index building until after close
           if build_index
             @auto_index_on_close = true
-            @index_name_on_close = index_name
+            @write_index_name = index_name
           end
           @idx = LibHTS::HtsIdxT.null
           return
@@ -194,10 +193,19 @@ module HTS
     def close
       LibHTS.hts_idx_destroy(@idx) unless @idx.null?
       @idx = @idx.class.null
+      indexed_on_write = @write_index_active
+      if indexed_on_write
+        @write_index_active = false
+        if LibHTS.sam_idx_save(@hts_file) < 0
+          close_hts_file rescue nil
+          raise IndexError.new("Failed to save index #{@write_index_name} for #{@file_name}")
+        end
+      end
       super
-      # Auto-build index after file is closed when requested in write mode
-      if @auto_index_on_close
-        self.class.build_index(@file_name, @index_name_on_close, 0, @nthreads, true)
+      if indexed_on_write
+        STDERR.puts "Create index for #{@file_name} to #{@write_index_name}"
+      elsif @auto_index_on_close
+        self.class.build_index(@file_name, @write_index_name, 0, @nthreads, true)
         @auto_index_on_close = false
       end
     end
@@ -225,7 +233,17 @@ module HTS
 
       cloned_header = header.clone # Necessary. If not, it will cause segfault.
       r = LibHTS.sam_hdr_write(@hts_file, cloned_header)
-      raise WriteError.new("Failed to write SAM/BAM header") if r < 0
+      if r < 0
+        @auto_index_on_close = @write_index_active = false
+        raise WriteError.new("Failed to write SAM/BAM header")
+      end
+
+      if @auto_index_on_close && LibHTS.hts_get_format(@hts_file).value.format.bam?
+        @auto_index_on_close = false
+        r = LibHTS.sam_idx_init(@hts_file, cloned_header, 0, @write_index_name)
+        raise IndexError.new("Failed to initialize index #{@write_index_name} for #{@file_name}") if r < 0
+        @write_index_active = true
+      end
 
       @header = cloned_header
       @header_written = true
@@ -242,7 +260,10 @@ module HTS
       end
       record.update_bin!
       r = LibHTS.sam_write1(@hts_file, header, record)
-      raise WriteError.new("Failed to write record: #{record}") if r < 0
+      if r < 0
+        @write_index_active = false
+        raise WriteError.new("Failed to write record: #{record}")
+      end
     end
 
     def <<(record)

@@ -25,6 +25,7 @@ class BamWriteTest
       "temp_write_csi_index.bam.csi",
       "temp_write_auto_index.bam",
       "temp_write_auto_index.bam.bai",
+      "temp_write_auto_index.custom.bai",
       "temp_no_header.bam",
       "temp_no_header.bam.bai",
       "temp_mate.bam",
@@ -222,28 +223,30 @@ class BamWriteTest
     end
   end
 
-  def test_write_build_index_on_close
+  private def record_for_index(header : HTS::Bam::Header, pos : Int64)
+    HTS::Bam::Record.new(
+      header,
+      qname: "indexed_read_#{pos}",
+      flag: 0_u16,
+      rname: "chr1",
+      pos: pos,
+      mapq: 60_u8,
+      cigar_str: "10M",
+      seq: "AAAAAAAAAA",
+      qual: [30_u8] * 10
+    )
+  end
+
+  def test_write_build_index_with_default_name
     path = temp_path("temp_write_auto_index.bam")
     index_path = "#{path}.bai"
     header = HTS::Bam::Header.parse(minimal_header_text)
 
     stderr = capture_stderr do
-      HTS::Bam.open(path, "wb", build_index: true) do |bam|
+      HTS::Bam.open(path, "wb", threads: 2, build_index: true) do |bam|
         bam.write_header(header)
-
-        [100_i64, 300_i64].each_with_index do |pos, i|
-          rec = HTS::Bam::Record.new(
-            header,
-            qname: "auto_index_read#{i}",
-            flag: 0_u16,
-            rname: "chr1",
-            pos: pos,
-            mapq: 60_u8,
-            cigar_str: "10M",
-            seq: "AAAAAAAAAA",
-            qual: [30_u8] * 10
-          )
-          bam.write(rec)
+        [100_i64, 300_i64].each do |pos|
+          bam.write(record_for_index(header, pos))
         end
       end
     end
@@ -256,6 +259,56 @@ class BamWriteTest
       bam.query("chr1:250-350") { |record| positions << record.pos }
       positions.should eq([300])
     end
+  end
+
+  def test_write_build_index_with_custom_name
+    path = temp_path("temp_write_auto_index.bam")
+    index_path = temp_path("temp_write_auto_index.custom.bai")
+    header = HTS::Bam::Header.parse(minimal_header_text)
+
+    capture_stderr do
+      HTS::Bam.open(path, "wb", index: index_path, build_index: true) do |bam|
+        bam.write_header(header)
+        bam.write(record_for_index(header, 100_i64))
+        bam.write(record_for_index(header, 300_i64))
+      end
+    end
+
+    File.exists?("#{path}.bai").should be_false
+    HTS::Bam.open(path, index: index_path) do |bam|
+      positions = [] of Int64
+      bam.query("chr1:250-350") { |record| positions << record.pos }
+      positions.should eq([300_i64])
+    end
+  end
+
+  def test_unsorted_write_does_not_save_index
+    path = temp_path("temp_write_auto_index.bam")
+    header = HTS::Bam::Header.parse(minimal_header_text)
+
+    with_htslib_log_level(HTS::LibHTS::HtsLogLevel::HtsLogOff) do
+      HTS::Bam.open(path, "wb", build_index: true) do |bam|
+        bam.write_header(header)
+        bam.write(record_for_index(header, 300_i64))
+        expect_raises(HTS::Bam::WriteError) { bam.write(record_for_index(header, 100_i64)) }
+      end
+    end
+    File.exists?("#{path}.bai").should be_false
+  end
+
+  def test_index_save_failure_closes_writer
+    path = temp_path("temp_write_auto_index.bam")
+    header = HTS::Bam::Header.parse(minimal_header_text)
+    bam = HTS::Bam.open(path, "wb", index: "#{path}/index.bai", build_index: true)
+    bam.write_header(header)
+    bam.write(record_for_index(header, 100_i64))
+
+    with_htslib_log_level(HTS::LibHTS::HtsLogLevel::HtsLogOff) do
+      expect_raises(HTS::Bam::IndexError) { bam.close }
+    end
+    bam.closed?.should be_true
+  ensure
+    bam.try &.close
   end
 
   def test_build_index_uses_default_index_name
