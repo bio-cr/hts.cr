@@ -6,6 +6,7 @@ module HTS
     BCF_STR_MISSING    = 7
     alias HtsTpool = Void
     alias HFileBackend = Void
+    type StdioFile = Void
 
     struct HFile
       buffer : LibC::Char*
@@ -32,6 +33,8 @@ module HTS
     fun hgetdelim(buffer : LibC::Char*, size : LibC::SizeT, delim : LibC::Int, fp : HFile*) : SsizeT
     fun hgetln(buffer : LibC::Char*, size : LibC::SizeT, fp : HFile*) : SsizeT
     fun hgets(buffer : LibC::Char*, size : LibC::Int, fp : HFile*) : LibC::Char*
+    fun kfgetline(s : KstringT*, fp : StdioFile*) : LibC::Int
+    fun khgetline(s : KstringT*, fp : HFile*) : LibC::Int
     fun hpeek(fp : HFile*, buffer : Void*, nbytes : LibC::SizeT) : SsizeT
     fun hread(fp : HFile*, buffer : Void*, nbytes : LibC::SizeT) : SsizeT
     fun hputc(c : LibC::Int, fp : HFile*) : LibC::Int
@@ -203,6 +206,7 @@ module HTS
       CramOptUseFqz             =   25
       CramOptUseArith           =   26
       CramOptPosDelta           =   27
+      CramOptRmUr               =   28
       HtsOptCompressionLevel    =  100
       HtsOptNthreads            =  101
       HtsOptThreadPool          =  102
@@ -495,6 +499,8 @@ module HTS
     fun sam_hdr_find_tag_id(h : SamHdrT*, type : LibC::Char*, id_key : LibC::Char*, id_value : LibC::Char*, key : LibC::Char*, ks : KstringT*) : LibC::Int
     fun sam_hdr_find_tag_pos(h : SamHdrT*, type : LibC::Char*, pos : LibC::Int, key : LibC::Char*, ks : KstringT*) : LibC::Int
     fun sam_hdr_remove_tag_id(h : SamHdrT*, type : LibC::Char*, id_key : LibC::Char*, id_value : LibC::Char*, key : LibC::Char*) : LibC::Int
+    # Returns the number of tags removed, or -1 on error.
+    fun sam_hdr_remove_tag_all(h : SamHdrT*, type : LibC::Char*, tag_id : LibC::Char*) : LibC::Int
     fun sam_hdr_name2tid(h : SamHdrT*, ref : LibC::Char*) : LibC::Int
     fun sam_hdr_tid2name(h : SamHdrT*, tid : LibC::Int) : LibC::Char*
     fun sam_hdr_tid2len(h : SamHdrT*, tid : LibC::Int) : HtsPosT
@@ -819,6 +825,8 @@ module HTS
     fun tbx_name2id(tbx : TbxT*, ss : LibC::Char*) : LibC::Int
     fun tbx_itr_querys1(tbx : TbxT*, region : LibC::Char*) : HtsItrT*
     fun tbx_itr_regarray(tbx : TbxT*, regarray : LibC::Char**, regcount : LibC::UInt) : HtsItrT*
+    # Do not free reglist after this call, even if it returns NULL.
+    fun tbx_itr_regions(tbx : TbxT*, reglist : HtsReglistT*, regcount : LibC::UInt) : HtsItrT*
     fun tbx_itr_next1(htsfp : HtsFile*, tbx : TbxT*, iter : HtsItrT*, r : Void*) : LibC::Int
     fun hts_get_bgzfp(fp : HtsFile*) : Bgzf*
     fun tbx_readrec(fp : Bgzf*, tbxv : Void*, sv : Void*, tid : LibC::Int*, beg : HtsPosT*, _end : HtsPosT*) : LibC::Int
@@ -1040,6 +1048,8 @@ module HTS
     fun bcf_enc_vfloat(s : KstringT*, n : LibC::Int, a : LibC::Float*) : LibC::Int
     fun bcf_itr_querys1(idx : HtsIdxT, hdr : BcfHdrT*, region : LibC::Char*) : HtsItrT*
     fun bcf_itr_regarray(idx : HtsIdxT, hdr : BcfHdrT*, regarray : LibC::Char**, regcount : LibC::UInt) : HtsItrT*
+    # Do not free reglist after this call, even if it returns NULL.
+    fun bcf_itr_regions(idx : HtsIdxT, hdr : BcfHdrT*, reglist : HtsReglistT*, regcount : LibC::UInt) : HtsItrT*
     fun bcf_index_load2(fn : LibC::Char*, fnidx : LibC::Char*) : HtsIdxT
     fun bcf_index_load3(fn : LibC::Char*, fnidx : LibC::Char*, flags : LibC::Int) : HtsIdxT
     fun bcf_index_build(fn : LibC::Char*, min_shift : LibC::Int) : LibC::Int
