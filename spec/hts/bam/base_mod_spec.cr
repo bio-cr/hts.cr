@@ -24,22 +24,18 @@ class BamBaseModGenerateTest
   end
 
   def test_base_mod_api_with_generated_bam
-    skip_unless_samtools_available
+    samtools = Process.find_executable("samtools") || pending! "samtools not found"
 
-    base_mod = create_and_parse_base_mod
+    base_mod = create_and_parse_base_mod(samtools)
 
     verify_modification_positions(base_mod)
     verify_modification_types(base_mod)
     verify_modification_qualities(base_mod)
   end
 
-  private def skip_unless_samtools_available
-    pending! "samtools not found" unless have_samtools?
-  end
-
-  private def create_and_parse_base_mod : HTS::Bam::BaseMod
-    bam_path = create_test_bam_with_modifications
-    verify_tags_preserved_in_bam(bam_path)
+  private def create_and_parse_base_mod(samtools : String) : HTS::Bam::BaseMod
+    bam_path = create_test_bam_with_modifications(samtools)
+    verify_tags_preserved_in_bam(samtools, bam_path)
 
     bam = HTS::Bam.open(bam_path)
     @bam = bam
@@ -50,7 +46,7 @@ class BamBaseModGenerateTest
     base_mod
   end
 
-  private def create_test_bam_with_modifications : String
+  private def create_test_bam_with_modifications(samtools : String) : String
     tmp = @tmpdir || raise "tmpdir not set"
     sam_path = File.join(tmp, "mods.sam")
     bam_path = File.join(tmp, "mods.bam")
@@ -67,16 +63,16 @@ class BamBaseModGenerateTest
 
     File.write(sam_path, sam_content)
 
-    result = Process.run("samtools", ["view", "-b", "-o", bam_path, sam_path],
+    result = Process.run(samtools, ["view", "-b", "-o", bam_path, sam_path],
       output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
     raise "samtools conversion failed" unless result.success?
 
     bam_path
   end
 
-  private def verify_tags_preserved_in_bam(bam_path : String)
+  private def verify_tags_preserved_in_bam(samtools : String, bam_path : String)
     output = IO::Memory.new
-    result = Process.run("samtools", ["view", "-h", bam_path],
+    result = Process.run(samtools, ["view", "-h", bam_path],
       output: output, error: Process::Redirect::Inherit)
     raise "samtools view failed" unless result.success?
 
@@ -107,10 +103,6 @@ class BamBaseModGenerateTest
   private def verify_modification_qualities(base_mod : HTS::Bam::BaseMod)
     qualities = base_mod.to_a.flat_map(&.modifications.map(&.qual)).sort!
     (qualities).should eq([150, 180, 200])
-  end
-
-  private def have_samtools? : Bool
-    Process.run("bash", ["-lc", "command -v samtools >/dev/null 2>&1"]).success?
   end
 end
 
