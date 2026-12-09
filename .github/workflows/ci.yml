@@ -20,6 +20,7 @@ jobs:
           update: true
           install: >-
             autoconf
+            automake
             git
             make
             mingw-w64-ucrt-x86_64-crystal
