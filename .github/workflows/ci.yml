@@ -19,13 +19,31 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            autoconf
             git
+            make
             mingw-w64-ucrt-x86_64-crystal
+            mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-shards
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-htslib
             mingw-w64-ucrt-x86_64-samtools
             mingw-w64-ucrt-x86_64-bcftools
+      - name: Build HTSlib with the BGZF close fix (UCRT64)
+        if: matrix.os == 'windows'
+        shell: msys2 {0}
+        run: |
+          htslib_source="$(cygpath -u "$RUNNER_TEMP")/htslib-source"
+          htslib_prefix="$(cygpath -m "$RUNNER_TEMP")/htslib-install"
+          # The 1.25 package leaves the file handle open on a BGZF write error.
+          git clone --config core.autocrlf=false --no-checkout https://github.com/samtools/htslib.git "$htslib_source"
+          cd "$htslib_source"
+          git checkout --detach 5788e9bc4bffaa0a359c14fd79d1d9d85d43e0d4
+          git -c core.autocrlf=false submodule update --init --recursive
+          autoreconf -i
+          ./configure --prefix="$htslib_prefix" --enable-libcurl
+          make -j4 install
+          mv "$htslib_prefix/lib/hts.dll.a" "$htslib_prefix/lib/libhts.dll.a"
       - name: Install latest HTSLib (ubuntu)
         if: ${{ matrix.os == 'ubuntu' }}
         run: |
@@ -77,4 +95,8 @@ jobs:
         if: matrix.os == 'windows'
         shell: msys2 {0}
         run: |
+          htslib_prefix="$(cygpath -u "$RUNNER_TEMP")/htslib-install"
+          export PATH="$htslib_prefix/bin:$PATH"
+          export PKG_CONFIG_PATH="$htslib_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          pkg-config --modversion htslib
           crystal spec --order random --verbose
