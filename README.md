@@ -74,6 +74,9 @@ HTS::Bcf.open(bcf_path) do |bcf|
 end
 ```
 
+Use `samples: ["S1", "S2"]` or `subset: ["S1", "S2"]` when opening a VCF or BCF
+to read only the selected samples in that order. Supply one of these options.
+
 `Bam#each` and `Bcf#each` reuse a record while reading. Use `each_copy` when
 you need to keep records after an iteration.
 

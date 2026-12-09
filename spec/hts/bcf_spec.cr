@@ -130,6 +130,18 @@ class BcfTest
     end
   end
 
+  def test_indexed_vcf_queries_accept_samples_alias
+    with_temp_indexed_three_sample_vcf_gz do |path|
+      HTS::Bcf.open(path, samples: ["C", "A"]) do |vcf|
+        results = [] of {Array(String), Array(Int32)}
+        vcf.query("chr1:1-100") { |record| results << selected_sample_fields(record) }
+
+        vcf.samples.should eq(["C", "A"])
+        results.should eq([{["1/1", "0/0"], [30, 10]}])
+      end
+    end
+  end
+
   def test_indexed_vcf_queries_subset_with_site_only_unpacking
     with_temp_indexed_three_sample_vcf_gz do |path|
       HTS::Bcf.open(path, subset: ["C", "A"], unpack: :site_only) do |vcf|
@@ -380,6 +392,34 @@ class BcfTest
       (subset_bcf.first.format.get_string("GT")).should eq(["0/1"])
     ensure
       subset_bcf.try &.close
+    end
+  end
+
+  def test_open_without_block_accepts_samples_alias
+    with_temp_three_sample_bcf do |path|
+      reader = HTS::Bcf.open(path, samples: ["C", "A"])
+
+      reader.samples.should eq(["C", "A"])
+      selected_sample_fields(reader.first).should eq({["1/1", "0/0"], [30, 10]})
+    ensure
+      reader.try &.close
+    end
+  end
+
+  def test_initialize_accepts_empty_samples
+    with_temp_three_sample_bcf do |path|
+      reader = HTS::Bcf.new(path, samples: [] of String)
+
+      reader.samples.should eq([] of String)
+      assert_empty_sample_fields(reader.first)
+    ensure
+      reader.try &.close
+    end
+  end
+
+  def test_open_rejects_combining_samples_with_subset
+    expect_raises(ArgumentError, /specify either samples: or subset:/) do
+      HTS::Bcf.open(test_bcf_path, samples: ["C"], subset: [] of String) { }
     end
   end
 

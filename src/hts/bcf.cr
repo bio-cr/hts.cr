@@ -50,19 +50,22 @@ module HTS
 
     def self.open(file_name : Path | String, mode = "r", index = "",
                   threads = 0, build_index = false, *, subset : Enumerable(String)? = nil,
+                  samples : Enumerable(String)? = nil,
                   unpack : Symbol = :all)
-      new(file_name, mode, index, threads, build_index, subset: subset, unpack: unpack)
+      new(file_name, mode, index, threads, build_index, subset: subset, samples: samples, unpack: unpack)
     end
 
     def self.open(file_name : Path | String, mode = "r", index = "",
                   threads = 0, build_index = false, *, subset : Enumerable(String)? = nil,
+                  samples : Enumerable(String)? = nil,
                   unpack : Symbol = :all, &)
-      file = new(file_name, mode, index, threads, build_index, subset: subset, unpack: unpack)
+      file = new(file_name, mode, index, threads, build_index, subset: subset, samples: samples, unpack: unpack)
       close_after_yield(file) { |handle| yield handle }
     end
 
     def initialize(file_name : Path | String, @mode = "r", index = "",
                    threads = 0, build_index = false, *, subset : Enumerable(String)? = nil,
+                   samples : Enumerable(String)? = nil,
                    unpack : Symbol = :all)
       @file_name = file_name.to_s
       @nthreads = threads
@@ -77,6 +80,8 @@ module HTS
       @iterator_subset_imap = nil
       @hts_file = Pointer(LibHTS::HtsFile).null
 
+      raise ArgumentError.new("specify either samples: or subset:, not both") if samples && subset
+      subset ||= samples
       validate_reader_options!(subset, unpack)
 
       begin
